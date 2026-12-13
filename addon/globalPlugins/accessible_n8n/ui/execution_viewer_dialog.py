@@ -15,8 +15,20 @@ from typing import Dict, Any
 
 try:
     from ..speech_helper import speak, play_success_sound
+    from ..execution_errors import (
+        describe_failure,
+        error_stack,
+        find_failed_nodes,
+        summarize_execution,
+    )
 except (ImportError, ValueError):
     from speech_helper import speak, play_success_sound
+    from execution_errors import (
+        describe_failure,
+        error_stack,
+        find_failed_nodes,
+        summarize_execution,
+    )
 
 
 class ExecutionViewerDialog:
@@ -54,6 +66,41 @@ class ExecutionViewerDialog:
         summary_ctrl = wx.StaticText(self.dialog, label=summary_text)
         main_sizer.Add(summary_ctrl, 0, wx.ALL, 10)
 
+        # The failure reason, in plain words. "ERROR" alone is a dead end
+        # for someone who cannot see the screen.
+        self.summary = summarize_execution(self.execution)
+        self.failed = find_failed_nodes(self.execution)
+
+        if self.failed or self.summary.get("error_message"):
+            lines = []
+            for entry in self.failed:
+                where = ""
+                if entry.get("previous_node"):
+                    where = f" (after '{entry['previous_node']}')"
+                lines.append(f"Node '{entry['node']}'{where}: {entry['message']}")
+            if not lines and self.summary.get("error_message"):
+                lines.append(self.summary["error_message"])
+
+            # A StaticBox belongs to its StaticBoxSizer, so the box sizer
+            # itself goes into the main sizer - the box must never be added
+            # to a second one, wx refuses that.
+            self.error_box = wx.StaticBox(self.dialog, label="What went wrong")
+            self.error_sizer = wx.StaticBoxSizer(self.error_box, wx.VERTICAL)
+
+            self.error_text = wx.StaticText(
+                self.error_box, label="\n".join(lines)
+            )
+            self.error_text.Wrap(600)
+            self.error_sizer.Add(self.error_text, 0, wx.ALL, 8)
+
+            self.copy_error_btn = wx.Button(
+                self.error_box, label="Copy &Error Details"
+            )
+            self.copy_error_btn.Bind(wx.EVT_BUTTON, self._on_copy_error)
+            self.error_sizer.Add(self.copy_error_btn, 0, wx.LEFT | wx.BOTTOM, 8)
+
+            main_sizer.Add(self.error_sizer, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 10)
+
         # Splitter or horizontal layout for Nodes list and Node Output Data
         content_sizer = wx.BoxSizer(wx.HORIZONTAL)
 
@@ -61,10 +108,12 @@ class ExecutionViewerDialog:
         left_box = wx.StaticBox(self.dialog, label="Executed Nodes")
         left_sizer = wx.StaticBoxSizer(left_box, wx.VERTICAL)
 
-        nodes_label = wx.StaticText(self.dialog, label="&Select Node to view output:")
+        # The controls of a StaticBox must be children of the box, not of
+        # the dialog: wx refuses a window that belongs to two sizers.
+        nodes_label = wx.StaticText(left_box, label="&Select Node to view output:")
         left_sizer.Add(nodes_label, 0, wx.BOTTOM, 4)
 
-        self.nodes_list = wx.ListBox(self.dialog, style=wx.LB_SINGLE)
+        self.nodes_list = wx.ListBox(left_box, style=wx.LB_SINGLE)
         self.nodes_list.Bind(wx.EVT_LISTBOX, self._on_node_selected)
         left_sizer.Add(self.nodes_list, 1, wx.EXPAND)
         content_sizer.Add(left_sizer, 1, wx.EXPAND | wx.RIGHT, 8)
@@ -73,22 +122,22 @@ class ExecutionViewerDialog:
         right_box = wx.StaticBox(self.dialog, label="Node Output & Data")
         right_sizer = wx.StaticBoxSizer(right_box, wx.VERTICAL)
 
-        out_label = wx.StaticText(self.dialog, label="&Output JSON / Logs:")
+        out_label = wx.StaticText(right_box, label="&Output JSON / Logs:")
         right_sizer.Add(out_label, 0, wx.BOTTOM, 4)
 
         self.output_text = wx.TextCtrl(
-            self.dialog,
-            style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_PROCESS_TAB
+            right_box,
+            style=wx.TE_MULTILINE | wx.TE_READONLY
         )
         right_sizer.Add(self.output_text, 1, wx.EXPAND | wx.BOTTOM, 6)
 
         # Action buttons for right pane
         btn_pane_sizer = wx.BoxSizer(wx.HORIZONTAL)
-        self.copy_btn = wx.Button(self.dialog, label="&Copy Output JSON")
+        self.copy_btn = wx.Button(right_box, label="Copy Output &JSON")
         self.copy_btn.Bind(wx.EVT_BUTTON, self._on_copy_output)
         btn_pane_sizer.Add(self.copy_btn, 0, wx.RIGHT, 6)
 
-        self.copy_all_btn = wx.Button(self.dialog, label="Copy &Full Execution JSON")
+        self.copy_all_btn = wx.Button(right_box, label="Copy &Full Execution JSON")
         self.copy_all_btn.Bind(wx.EVT_BUTTON, self._on_copy_all)
         btn_pane_sizer.Add(self.copy_all_btn, 0)
 
@@ -105,6 +154,12 @@ class ExecutionViewerDialog:
         self._populate_nodes()
         self.dialog.SetSizer(main_sizer)
         self.nodes_list.SetFocus()
+
+        # Speak what happened, not just that something happened.
+        if self.failed:
+            speak(describe_failure(self.execution))
+        else:
+            speak(self.summary.get("headline", ""))
 
     def _populate_nodes(self):
         self.run_data = self.execution.get("data", {}).get("resultData", {}).get("runData", {})
@@ -139,7 +194,32 @@ class ExecutionViewerDialog:
         node_runs = self.run_data[node_name]
         formatted = json.dumps(node_runs, indent=2)
         self.output_text.SetValue(formatted)
+        # The failure was already announced when the dialog opened; do not
+        # repeat it every time the selection changes.
         speak(f"Viewing output data for node {node_name}")
+
+    def _on_copy_error(self, event):
+        """Copy the error message and the raw stack trace."""
+        result_data = (self.execution.get("data") or {}).get("resultData") or {}
+        details = []
+        for entry in self.failed:
+            details.append(f"Node '{entry['node']}': {entry['message']}")
+        if not details and self.summary.get("error_message"):
+            details.append(self.summary["error_message"])
+
+        top_level = result_data.get("error")
+        stack = error_stack(top_level)
+        if stack:
+            details.append("")
+            details.append("Stack trace:")
+            details.append(stack)
+
+        txt = "\n".join(details)
+        if wx.TheClipboard.Open():
+            wx.TheClipboard.SetData(wx.TextDataObject(txt))
+            wx.TheClipboard.Close()
+            play_success_sound()
+            speak("Error details copied to clipboard.")
 
     def _on_copy_output(self, event):
         txt = self.output_text.GetValue()

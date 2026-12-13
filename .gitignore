@@ -10,3 +10,4 @@ accessible_n8n_config.json
 accessible_n8n_custom_templates.json
 .vscode/
 .idea/
+.venv-wx/

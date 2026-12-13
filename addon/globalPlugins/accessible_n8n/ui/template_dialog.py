@@ -175,7 +175,7 @@ class TemplateBrowserDialog:
         right_sizer = wx.StaticBoxSizer(right_box, wx.VERTICAL)
         self.details_text = wx.TextCtrl(
             self.dialog,
-            style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_PROCESS_TAB
+            style=wx.TE_MULTILINE | wx.TE_READONLY
         )
         right_sizer.Add(self.details_text, 1, wx.EXPAND)
         center_sizer.Add(right_sizer, 1, wx.EXPAND)

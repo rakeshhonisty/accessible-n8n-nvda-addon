@@ -33,6 +33,7 @@ NODE_DEFINITIONS: Dict[str, Dict[str, Any]] = {
             {"key": "interval_type", "label": "Interval Type", "type": "choice", "choices": ["hours", "minutes", "days", "cronExpression"], "default": "hours"},
             {"key": "interval_value", "label": "Interval Value (number or cron string)", "type": "string", "default": "1"}
         ],
+        "parameterBuilder": "scheduleTrigger",
         "outputs": 1,
         "inputs": 0
     },
@@ -40,7 +41,7 @@ NODE_DEFINITIONS: Dict[str, Dict[str, Any]] = {
         "name": "Webhook Trigger",
         "category": "Triggers",
         "description": "Starts workflow upon receiving an HTTP GET, POST, or PUT request from an external service.",
-        "typeVersion": 2.0,
+        "typeVersion": 2.2,
         "defaultParameters": {
             "httpMethod": "POST",
             "path": "webhook-endpoint",
@@ -81,7 +82,7 @@ NODE_DEFINITIONS: Dict[str, Dict[str, Any]] = {
         "name": "HTTP Request",
         "category": "Actions & HTTP",
         "description": "Makes custom HTTP requests to any REST API endpoint with headers, query params, and JSON body.",
-        "typeVersion": 4.2,
+        "typeVersion": 4.5,
         "defaultParameters": {
             "method": "GET",
             "url": "https://api.example.com/data",
@@ -101,7 +102,7 @@ NODE_DEFINITIONS: Dict[str, Dict[str, Any]] = {
         "name": "Respond to Webhook",
         "category": "Actions & HTTP",
         "description": "Sends back a custom HTTP response body, status code, and headers to the calling webhook client.",
-        "typeVersion": 1.1,
+        "typeVersion": 1.5,
         "defaultParameters": {
             "respondWith": "json",
             "responseBody": "{\n  \"status\": \"success\"\n}",
@@ -135,7 +136,7 @@ NODE_DEFINITIONS: Dict[str, Dict[str, Any]] = {
         "name": "Edit Fields (Set)",
         "category": "Data Transformation",
         "description": "Sets, renames, modifies, or removes JSON properties on items passing through the workflow.",
-        "typeVersion": 3.4,
+        "typeVersion": 3.5,
         "defaultParameters": {
             "mode": "manual",
             "fields": {
@@ -173,7 +174,7 @@ NODE_DEFINITIONS: Dict[str, Dict[str, Any]] = {
         "name": "Item Lists / Split in Batches",
         "category": "Data Transformation",
         "description": "Splits array items into individual rows, batches, or aggregates items into lists.",
-        "typeVersion": 3.0,
+        "typeVersion": 3.1,
         "defaultParameters": {
             "operation": "splitIntoItems",
             "fieldToSplitOut": "data"
@@ -191,7 +192,7 @@ NODE_DEFINITIONS: Dict[str, Dict[str, Any]] = {
         "name": "If Condition",
         "category": "Logic & Flow Control",
         "description": "Branches workflow execution into True (output 0) and False (output 1) paths based on conditions.",
-        "typeVersion": 2.0,
+        "typeVersion": 2.4,
         "defaultParameters": {
             "conditions": {
                 "options": {"caseSensitive": True, "leftValue": ""},
@@ -220,7 +221,7 @@ NODE_DEFINITIONS: Dict[str, Dict[str, Any]] = {
         "name": "Filter",
         "category": "Logic & Flow Control",
         "description": "Filters input items, letting only items that match specified criteria continue down the pipeline.",
-        "typeVersion": 2.0,
+        "typeVersion": 2.4,
         "defaultParameters": {
             "conditions": {
                 "conditions": [
@@ -338,13 +339,230 @@ NODE_DEFINITIONS: Dict[str, Dict[str, Any]] = {
         },
         "fields": [
             {"key": "toEmail", "label": "Recipient Email (To)", "type": "string", "default": "user@example.com"},
-            {"key": "subject", "label": "Email Subject", "type": "string", "default": "n8n Notification"},
+            {"key": "subject", "label": "Subject", "type": "string", "default": "n8n Notification"},
             {"key": "text", "label": "Email Plain Text Body", "type": "text", "default": "Automated workflow notification."}
         ],
         "outputs": 1,
         "inputs": 1
+    },
+    "n8n-nodes-base.readWriteFile": {
+        "name": "Read / Write File from Disk",
+        "category": "Data Transformation",
+        "description": "Reads a file from the n8n server disk or writes text to a file. The path is resolved on the machine running n8n, not on your computer.",
+        "typeVersion": 1,
+        "defaultParameters": {
+            "fileSelector": "/data/exemplo.txt",
+            "options": {}
+        },
+        "fields": [
+            {"key": "fileSelector", "label": "File Path on the n8n Server", "type": "string", "default": "/data/exemplo.txt"},
+            {"key": "data", "label": "Content to Write (leave empty to read)", "type": "text", "default": ""}
+        ],
+        "outputs": 1,
+        "inputs": 1
+    },
+    "n8n-nodes-base.extractFromFile": {
+        "name": "Extract from File",
+        "category": "Data Transformation",
+        "description": "Reads a file on the n8n server and turns it into items: text, lines, PDF pages, CSV rows or spreadsheet data.",
+        "typeVersion": 1,
+        "defaultParameters": {
+            "operation": "text",
+            "binaryPropertyName": "data",
+            "options": {}
+        },
+        "fields": [
+            {"key": "operation", "label": "Operation", "type": "choice", "choices": ["text", "csv", "xlsx", "pdf", "htmlToItems", "fromJson", "textToItems"], "default": "text"},
+            {"key": "binaryPropertyName", "label": "Binary Field Name", "type": "string", "default": "data"},
+            {"key": "options", "label": "Options (JSON)", "type": "text", "default": "{}"}
+        ],
+        "outputs": 1,
+        "inputs": 1
+    },
+    "n8n-nodes-base.merge": {
+        "name": "Merge (Combine Data)",
+        "category": "Data Transformation",
+        "description": "Combines data coming from two branches into a single output: append, combine, or keep only the matching items.",
+        "typeVersion": 3.2,
+        "defaultParameters": {
+            "mode": "append"
+        },
+        "fields": [
+            {"key": "mode", "label": "Mode", "type": "choice", "choices": ["append", "combine", "chooseBranch", "aggregate"], "default": "append"}
+        ],
+        "outputs": 1,
+        "inputs": 2
+    },
+    "n8n-nodes-base.html": {
+        "name": "HTML (Render Template)",
+        "category": "Data Transformation",
+        "description": "Renders an HTML template with the item data, producing HTML you can turn into a PDF or send as a message.",
+        "typeVersion": 1.2,
+        "defaultParameters": {
+            "operation": "render",
+            "template": "<html><body><h1>{{ $json.title }}</h1></body></html>",
+            "options": {}
+        },
+        "fields": [
+            {"key": "operation", "label": "Operation", "type": "choice", "choices": ["render", "extract", "replace"], "default": "render"},
+            {"key": "template", "label": "HTML Template", "type": "text", "default": "<html><body><h1>{{ $json.title }}</h1></body></html>"},
+            {"key": "options", "label": "Options (JSON)", "type": "text", "default": "{}"}
+        ],
+        "outputs": 1,
+        "inputs": 1
+    },
+    "n8n-nodes-base.convertToFile": {
+        "name": "Convert to File",
+        "category": "Data Transformation",
+        "description": "Turns the item data into a downloadable file (CSV, JSON, text, HTML or an image).",
+        "typeVersion": 1.1,
+        "defaultParameters": {
+            "operation": "toText",
+            "options": {}
+        },
+        "fields": [
+            {"key": "operation", "label": "Operation", "type": "choice", "choices": ["toText", "toJson", "toCsv", "toHtml", "toBinary"], "default": "toText"},
+            {"key": "options", "label": "Options (JSON)", "type": "text", "default": "{}"}
+        ],
+        "outputs": 1,
+        "inputs": 1
+    },
+    "n8n-nodes-base.noOp": {
+        "name": "No Operation (Placeholder)",
+        "category": "Logic & Flow Control",
+        "description": "A placeholder node that passes data through unchanged. Useful to keep a branch alive or to label a step.",
+        "typeVersion": 1,
+        "defaultParameters": {},
+        "fields": [],
+        "outputs": 1,
+        "inputs": 1
+    },
+    "n8n-nodes-base.executeWorkflow": {
+        "name": "Execute Workflow",
+        "category": "Logic & Flow Control",
+        "description": "Runs another workflow on the same n8n instance and returns its output.",
+        "typeVersion": 1.2,
+        "defaultParameters": {
+            "workflowId": ""
+        },
+        "fields": [
+            {"key": "workflowId", "label": "Workflow ID to Run", "type": "string", "default": ""}
+        ],
+        "outputs": 1,
+        "inputs": 1
+    },
+    "n8n-nodes-base.switch": {
+        "name": "Switch (Route by Rules)",
+        "category": "Logic & Flow Control",
+        "description": "Routes the flow to one of several outputs according to matching rules, in the order they are evaluated.",
+        "typeVersion": 3.2,
+        "defaultParameters": {
+            "mode": "rules",
+            "numberOutputs": 4,
+            "rules": {"values": []}
+        },
+        "fields": [
+            {"key": "mode", "label": "Mode", "type": "choice", "choices": ["rules", "expression"], "default": "rules"},
+            {"key": "numberOutputs", "label": "Number of Outputs", "type": "string", "default": "4"},
+            {"key": "rules", "label": "Rules (JSON)", "type": "text", "default": "{\"values\": []}"}
+        ],
+        "outputs": 4,
+        "inputs": 1
+    },
+    "n8n-nodes-base.splitInBatches": {
+        "name": "Split in Batches (Loop)",
+        "category": "Logic & Flow Control",
+        "description": "Splits the items into batches of a fixed size and loops over them, one batch per execution.",
+        "typeVersion": 3,
+        "defaultParameters": {
+            "batchSize": 10
+        },
+        "fields": [
+            {"key": "batchSize", "label": "Batch Size", "type": "string", "default": "10"}
+        ],
+        "outputs": 2,
+        "inputs": 1
     }
 }
+
+
+# ---------------------------------------------------------------------------
+# CREDENTIALS PER NODE TYPE
+# ---------------------------------------------------------------------------
+# n8n links a credential to a node through the node's own "credentials"
+# declaration (see e.g. Telegram.node.js -> credentials: [{ name: 'telegramApi' }]).
+# The catalog mirrors that here so the accessible UI can offer the right picker.
+# "required": True means n8n refuses to activate the workflow without it.
+
+NODE_CREDENTIALS: Dict[str, List[Dict[str, Any]]] = {
+    "n8n-nodes-base.telegram": [
+        {"type": "telegramApi", "label": "Telegram Bot Account", "required": True}
+    ],
+    "n8n-nodes-base.discord": [
+        {"type": "discordBotApi", "label": "Discord Bot Account", "required": False},
+        {"type": "discordOAuth2Api", "label": "Discord OAuth2 Account", "required": False}
+    ],
+    "n8n-nodes-base.emailSend": [
+        {"type": "smtp", "label": "SMTP Account", "required": True}
+    ],
+    "n8n-nodes-base.openAi": [
+        {"type": "openAiApi", "label": "OpenAI Account", "required": False}
+    ],
+    "@n8n/n8n-nodes-langchain.openAi": [
+        {"type": "openAiApi", "label": "OpenAI Account", "required": False}
+    ],
+    "n8n-nodes-base.postgres": [
+        {"type": "postgres", "label": "Postgres Account", "required": True}
+    ],
+    "n8n-nodes-base.mySql": [
+        {"type": "mySql", "label": "MySQL Account", "required": True}
+    ],
+    "n8n-nodes-base.mongoDb": [
+        {"type": "mongoDb", "label": "MongoDB Account", "required": True}
+    ],
+    "n8n-nodes-base.googleSheets": [
+        {"type": "googleSheetsOAuth2Api", "label": "Google Sheets Account", "required": True}
+    ],
+    "n8n-nodes-base.gmail": [
+        {"type": "gmailOAuth2", "label": "Gmail Account", "required": True}
+    ],
+    "n8n-nodes-base.slack": [
+        {"type": "slackApi", "label": "Slack Account", "required": True}
+    ],
+    "n8n-nodes-base.httpRequest": [
+        {"type": "httpHeaderAuth", "label": "Header Auth", "required": False},
+        {"type": "httpBasicAuth", "label": "Basic Auth", "required": False},
+        {"type": "httpBearerAuth", "label": "Bearer Auth", "required": False},
+        {"type": "httpDigestAuth", "label": "Digest Auth", "required": False},
+        {"type": "httpQueryAuth", "label": "Query Auth", "required": False},
+        {"type": "oauth2Api", "label": "OAuth2 Account", "required": False}
+    ],
+    "n8n-nodes-base.respondToWebhook": [
+        {"type": "jwtAuth", "label": "JWT Auth", "required": False}
+    ],
+    "n8n-nodes-base.s3": [
+        {"type": "aws", "label": "AWS Account", "required": True}
+    ],
+    "n8n-nodes-base.github": [
+        {"type": "githubApi", "label": "GitHub Account", "required": True}
+    ],
+    "n8n-nodes-base.jira": [
+        {"type": "jiraSoftwareCloudApi", "label": "Jira Software Cloud Account", "required": True}
+    ],
+    "n8n-nodes-base.notion": [
+        {"type": "notionApi", "label": "Notion Account", "required": True}
+    ],
+}
+
+
+def get_node_credentials(node_type: str) -> List[Dict[str, Any]]:
+    """Return the credential slots declared by a node type (empty when it needs none)."""
+    return NODE_CREDENTIALS.get(node_type, [])
+
+
+def node_requires_credential(node_type: str) -> bool:
+    """True when n8n refuses to activate a workflow whose node lacks a required credential."""
+    return any(c.get("required") for c in get_node_credentials(node_type))
 
 
 def get_nodes_by_category(category: str) -> List[Dict[str, Any]]:

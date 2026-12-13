@@ -9,9 +9,51 @@ import uuid
 import json
 from typing import Dict, Any, List, Optional, Tuple
 
+try:
+    from .node_catalog import get_node_credentials, get_node_definition
+except (ImportError, ValueError):
+    try:
+        from node_catalog import get_node_credentials, get_node_definition
+    except ImportError:
+        def get_node_credentials(node_type: str) -> List[Dict[str, Any]]:
+            return []
+
+        def get_node_definition(node_type: str) -> Optional[Dict[str, Any]]:
+            return None
+
+
+def missing_required_credentials(node) -> List[str]:
+    """
+    Return the labels of the required credential slots a node still lacks.
+
+    n8n refuses to activate a workflow whose node has no credential attached
+    for a slot the node declares as required.
+    """
+    missing: List[str] = []
+    attached = node.credentials or {}
+    for slot in get_node_credentials(node.type):
+        if not slot.get("required"):
+            continue
+        if not attached.get(slot.get("type")):
+            label = slot.get("label") or slot.get("type") or "credential"
+            missing.append(str(label))
+    return missing
+
 
 class Node:
-    """Represents a single n8n workflow node."""
+    """
+    Represents a single n8n workflow node.
+
+    Unknown node attributes are preserved in ``extra`` so that saving an
+    existing workflow back to n8n never silently drops fields the add-on
+    does not model (webhookId, onError, and anything a newer n8n adds).
+    """
+
+    # Attributes that have an explicit model field and must not be duplicated.
+    _KNOWN_KEYS = frozenset((
+        "id", "name", "type", "typeVersion", "parameters",
+        "credentials", "position", "disabled", "notes",
+    ))
 
     def __init__(
         self,
@@ -23,7 +65,8 @@ class Node:
         position: Optional[List[int]] = None,
         node_id: Optional[str] = None,
         disabled: bool = False,
-        notes: str = ""
+        notes: str = "",
+        extra: Optional[Dict[str, Any]] = None
     ):
         self.id = node_id or str(uuid.uuid4())
         self.name = name
@@ -34,6 +77,7 @@ class Node:
         self.position = position or [240, 300]
         self.disabled = disabled
         self.notes = notes
+        self.extra = dict(extra or {})
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert Node to n8n workflow node JSON format."""
@@ -51,11 +95,23 @@ class Node:
             data["disabled"] = True
         if self.notes:
             data["notes"] = self.notes
+        # Preserve anything the add-on does not model (webhookId, onError, ...).
+        for key, value in self.extra.items():
+            data.setdefault(key, value)
         return data
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Node":
         """Construct Node from n8n node JSON dictionary."""
+        extra = {
+            k: v for k, v in data.items()
+            if k not in cls._KNOWN_KEYS and k != "webhookId"
+        }
+        # webhookId ties the node to n8n's webhook registry. Dropping it makes
+        # n8n generate a new id and the webhook stops answering until it is
+        # re-registered, so it is carried over explicitly.
+        if data.get("webhookId"):
+            extra["webhookId"] = data["webhookId"]
         return cls(
             name=data.get("name", "Unnamed Node"),
             node_type=data.get("type", "n8n-nodes-base.noOp"),
@@ -65,7 +121,8 @@ class Node:
             position=data.get("position", [240, 300]),
             node_id=data.get("id"),
             disabled=data.get("disabled", False),
-            notes=data.get("notes", "")
+            notes=data.get("notes", ""),
+            extra=extra
         )
 
 
@@ -104,7 +161,8 @@ class WorkflowBuilder:
         name: Optional[str] = None,
         parameters: Optional[Dict[str, Any]] = None,
         credentials: Optional[Dict[str, Any]] = None,
-        position: Optional[List[int]] = None
+        position: Optional[List[int]] = None,
+        type_version: Optional[float] = None
     ) -> Node:
         """Add a new node with automatic unique naming and layout coordinates."""
         if not name:
@@ -121,9 +179,21 @@ class WorkflowBuilder:
             idx = len(self.nodes)
             position = [240 + (idx * 220), 300]
 
+        # The version of the node decides the shape of its parameters.
+        # An `if` node with version 1 keeps its condition in
+        # conditions.string[] with value1/value2, while version 2 keeps it
+        # in conditions.conditions[0] with leftValue/rightValue. A node
+        # that was added without a version got 1.0 and the parameters the
+        # add-on builds were never read, so the node always took the same
+        # branch.
+        if type_version is None:
+            definition = get_node_definition(node_type)
+            type_version = (definition or {}).get("typeVersion", 1.0)
+
         node = Node(
             name=name,
             node_type=node_type,
+            type_version=type_version,
             parameters=parameters or {},
             credentials=credentials or {},
             position=position
@@ -338,10 +408,26 @@ class WorkflowBuilder:
                 if not inc and not outg:
                     issues.append(f"Warning: Node '{node.name}' is completely disconnected.")
 
+        # Check required credentials
+        for node in self.nodes:
+            missing = missing_required_credentials(node)
+            if missing:
+                issues.append(
+                    f"Error: Node '{node.name}' ({node.type}) is missing required "
+                    f"credential(s): {', '.join(missing)}. n8n will refuse to activate "
+                    f"this workflow until they are set."
+                )
+
         return issues
 
     def to_dict(self) -> Dict[str, Any]:
-        """Convert entire workflow to n8n REST API payload format."""
+        """
+        Convert entire workflow to n8n REST API payload format.
+
+        "active" is deliberately NOT included: n8n rejects it inside the body
+        ("request/body/active is read-only"). Activation goes through
+        POST /workflows/{id}/activate.
+        """
         data = {
             "name": self.name,
             "nodes": [node.to_dict() for node in self.nodes],

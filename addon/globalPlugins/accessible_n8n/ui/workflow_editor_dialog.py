@@ -64,7 +64,7 @@ class ConnectNodesDialog:
         grid_sizer.Add(self.src_choice, 1, wx.EXPAND)
 
         # Source Output Index
-        grid_sizer.Add(wx.StaticText(self.dialog, label="Source &Output Slot:"), 0, wx.ALIGN_CENTER_VERTICAL)
+        grid_sizer.Add(wx.StaticText(self.dialog, label="Source Out&put Slot:"), 0, wx.ALIGN_CENTER_VERTICAL)
         self.src_output_choice = wx.Choice(self.dialog, choices=["Main Output 0 (Default / True)", "Main Output 1 (False / Branch 2)", "Output 2", "Output 3"])
         self.src_output_choice.SetSelection(0)
         grid_sizer.Add(self.src_output_choice, 1, wx.EXPAND)
@@ -142,7 +142,7 @@ class AddNodeDialog:
 
         # Category Choice
         cat_sizer = wx.BoxSizer(wx.HORIZONTAL)
-        cat_label = wx.StaticText(self.dialog, label="&Category:")
+        cat_label = wx.StaticText(self.dialog, label="Cate&gory:")
         self.cat_choice = wx.Choice(self.dialog, choices=NODE_CATEGORIES)
         self.cat_choice.SetSelection(0)
         self.cat_choice.Bind(wx.EVT_CHOICE, self._on_category_changed)
@@ -242,12 +242,12 @@ class WorkflowEditorDialog:
 
         # Header Info: Workflow Name and Active State
         header_sizer = wx.BoxSizer(wx.HORIZONTAL)
-        name_label = wx.StaticText(self.dialog, label="&Workflow Name:")
+        name_label = wx.StaticText(self.dialog, label="Workflow Name:")
         self.wf_name_ctrl = wx.TextCtrl(self.dialog, value=self.builder.name)
         header_sizer.Add(name_label, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
         header_sizer.Add(self.wf_name_ctrl, 1, wx.EXPAND | wx.RIGHT, 12)
 
-        self.active_chk = wx.CheckBox(self.dialog, label="&Active (Listening)")
+        self.active_chk = wx.CheckBox(self.dialog, label="Active (Listening)")
         self.active_chk.SetValue(self.builder.active)
         header_sizer.Add(self.active_chk, 0, wx.ALIGN_CENTER_VERTICAL)
         main_sizer.Add(header_sizer, 0, wx.EXPAND | wx.ALL, 10)
@@ -259,37 +259,37 @@ class WorkflowEditorDialog:
         nodes_box = wx.StaticBox(self.dialog, label="Workflow Nodes")
         nodes_box_sizer = wx.StaticBoxSizer(nodes_box, wx.VERTICAL)
 
-        nodes_desc = wx.StaticText(self.dialog, label="&Nodes in Workflow:")
+        nodes_desc = wx.StaticText(nodes_box, label="Nodes in Workflow:")
         nodes_box_sizer.Add(nodes_desc, 0, wx.BOTTOM, 4)
 
-        self.nodes_list = wx.ListBox(self.dialog, style=wx.LB_SINGLE)
+        self.nodes_list = wx.ListBox(nodes_box, style=wx.LB_SINGLE)
         self.nodes_list.Bind(wx.EVT_LISTBOX, self._on_node_selection_changed)
         nodes_box_sizer.Add(self.nodes_list, 1, wx.EXPAND | wx.BOTTOM, 6)
 
         # Node action buttons
         btn_grid = wx.GridSizer(rows=2, cols=3, vgap=4, hgap=4)
 
-        self.add_node_btn = wx.Button(self.dialog, label="&Add Node...")
+        self.add_node_btn = wx.Button(nodes_box, label="&Add Node...")
         self.add_node_btn.Bind(wx.EVT_BUTTON, self._on_add_node)
         btn_grid.Add(self.add_node_btn, 0, wx.EXPAND)
 
-        self.cfg_node_btn = wx.Button(self.dialog, label="&Configure Node...")
+        self.cfg_node_btn = wx.Button(nodes_box, label="Configure &Node...")
         self.cfg_node_btn.Bind(wx.EVT_BUTTON, self._on_config_node)
         btn_grid.Add(self.cfg_node_btn, 0, wx.EXPAND)
 
-        self.del_node_btn = wx.Button(self.dialog, label="&Remove Node")
+        self.del_node_btn = wx.Button(nodes_box, label="Remove Node")
         self.del_node_btn.Bind(wx.EVT_BUTTON, self._on_remove_node)
         btn_grid.Add(self.del_node_btn, 0, wx.EXPAND)
 
-        self.connect_btn = wx.Button(self.dialog, label="&Wire / Connect...")
+        self.connect_btn = wx.Button(nodes_box, label="&Wire / Connect...")
         self.connect_btn.Bind(wx.EVT_BUTTON, self._on_connect_nodes)
         btn_grid.Add(self.connect_btn, 0, wx.EXPAND)
 
-        self.disconnect_btn = wx.Button(self.dialog, label="&Disconnect...")
+        self.disconnect_btn = wx.Button(nodes_box, label="&Disconnect...")
         self.disconnect_btn.Bind(wx.EVT_BUTTON, self._on_disconnect_nodes)
         btn_grid.Add(self.disconnect_btn, 0, wx.EXPAND)
 
-        self.summary_btn = wx.Button(self.dialog, label="&Inspect Flow")
+        self.summary_btn = wx.Button(nodes_box, label="&Inspect Flow")
         self.summary_btn.Bind(wx.EVT_BUTTON, self._on_inspect_flow)
         btn_grid.Add(self.summary_btn, 0, wx.EXPAND)
 
@@ -301,8 +301,8 @@ class WorkflowEditorDialog:
         details_box_sizer = wx.StaticBoxSizer(details_box, wx.VERTICAL)
 
         self.node_info_text = wx.TextCtrl(
-            self.dialog,
-            style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_PROCESS_TAB
+            details_box,
+            style=wx.TE_MULTILINE | wx.TE_READONLY
         )
         details_box_sizer.Add(self.node_info_text, 1, wx.EXPAND)
         center_sizer.Add(details_box_sizer, 1, wx.EXPAND)
@@ -412,7 +412,7 @@ class WorkflowEditorDialog:
         node = self.builder.get_node(node_name)
         if not node:
             return
-        dlg = NodeConfigDialog(self.dialog, node)
+        dlg = NodeConfigDialog(self.dialog, node, self.api)
         if dlg.ShowModal() == wx.ID_OK:
             self._refresh_nodes_list()
             speak(f"Configured node {node.name}.")
@@ -471,7 +471,7 @@ class WorkflowEditorDialog:
         summary = self.builder.get_readable_summary()
         flow_dlg = wx.Dialog(self.dialog, title="Workflow Flow Summary", style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
         f_sizer = wx.BoxSizer(wx.VERTICAL)
-        f_text = wx.TextCtrl(flow_dlg, value=summary, style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_PROCESS_TAB, size=(500, 350))
+        f_text = wx.TextCtrl(flow_dlg, value=summary, style=wx.TE_MULTILINE | wx.TE_READONLY, size=(500, 350))
         f_sizer.Add(f_text, 1, wx.EXPAND | wx.ALL, 10)
         btn = flow_dlg.CreateButtonSizer(wx.OK)
         f_sizer.Add(btn, 0, wx.ALIGN_RIGHT | wx.RIGHT | wx.BOTTOM, 10)
@@ -494,7 +494,8 @@ class WorkflowEditorDialog:
     def _on_save_to_n8n(self, event):
         # Update workflow name and active
         self.builder.name = self.wf_name_ctrl.GetValue().strip() or "Untitled Workflow"
-        self.builder.active = self.active_chk.GetValue()
+        wants_active = self.active_chk.GetValue()
+        self.builder.active = wants_active
 
         data = self.builder.to_dict()
         try:
@@ -505,6 +506,22 @@ class WorkflowEditorDialog:
                 res = self.api.create_workflow(data)
                 self.builder.id = res.get("id")
                 speak(f"Successfully created workflow {self.builder.name} on n8n (ID: {self.builder.id}).")
+
+            # "active" is a read-only field in the n8n body, so activation is a
+            # separate call made after the workflow exists.
+            if wants_active and self.builder.id:
+                try:
+                    self.api.activate_workflow(self.builder.id)
+                    speak("Workflow activated.")
+                except N8nApiError as e:
+                    play_error_sound()
+                    speak(f"Workflow saved but could not be activated: {str(e)}")
+            elif not wants_active and self.builder.id:
+                try:
+                    self.api.deactivate_workflow(self.builder.id)
+                except N8nApiError:
+                    pass
+
             play_success_sound()
         except N8nApiError as e:
             play_error_sound()

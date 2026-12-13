@@ -173,10 +173,74 @@ class N8nApiClient:
         }
         return self._make_request("credentials", method="POST", data=payload)
 
+    def update_credential(self, credential_id: str, name: str, credential_type: str, data: Dict[str, Any]) -> Dict[str, Any]:
+        """Update an existing credential.
+
+        n8n's public API exposes PATCH on /credentials/{id} (PUT/POST are rejected
+        with 405), so the method is PATCH and not PUT.
+        """
+        payload = {
+            "name": name,
+            "type": credential_type,
+            "data": data
+        }
+        return self._make_request(f"credentials/{credential_id}", method="PATCH", data=payload)
+
     def delete_credential(self, credential_id: str) -> Dict[str, Any]:
         """Delete a credential."""
         return self._make_request(f"credentials/{credential_id}", method="DELETE")
 
     def get_credential_schema(self, credential_type: str) -> Dict[str, Any]:
-        """Retrieve schema for a credential type."""
+        """Retrieve schema for a credential type.
+
+        The schema lists the exact field names the credential requires
+        (e.g. telegramApi -> accessToken). Never guess these names: the n8n
+        API rejects unknown fields with HTTP 400.
+        """
         return self._make_request(f"credentials/schema/{credential_type}", method="GET")
+
+    # Workflows (read-only fields)
+    # ------------------------------------------------------------------
+    # n8n rejects "active" inside the workflow body ("request/body/active is
+    # read-only"). Activation is a separate endpoint, so the payload builders
+    # below keep it out and the editor activates explicitly.
+
+    def build_workflow_payload(self, workflow_data: Dict[str, Any]) -> Dict[str, Any]:
+        """Strip read-only fields from a workflow body before sending it to n8n."""
+        payload = dict(workflow_data or {})
+        for read_only in ("active", "id", "createdAt", "updatedAt", "versionId",
+                          "versionCounter", "activeVersionId", "activeVersion",
+                          "shared", "nodeGroups", "meta", "triggerCount",
+                          "sourceWorkflowId", "isArchived", "staticData"):
+            payload.pop(read_only, None)
+
+        # n8n 2.x reads the schedule from `rule`, not from the old flat
+        # interval_type / interval_value keys. Normalising here means a
+        # workflow built with the old keys starts firing on the intended
+        # schedule instead of silently falling back to every hour.
+        #
+        # The same applies to the condition nodes: n8n 2.x reads the value
+        # of an `if` from conditions.conditions[0].rightValue, so a flat
+        # update would leave the old value in place.
+        try:
+            from parameter_builders import normalize_workflow_parameters
+        except ImportError:
+            try:
+                from .parameter_builders import normalize_workflow_parameters
+            except (ImportError, ValueError):
+                normalize_workflow_parameters = None
+        if normalize_workflow_parameters:
+            try:
+                normalize_workflow_parameters(payload.get("nodes"))
+            except Exception:
+                # Never block a save because of a parameter fix-up.
+                pass
+        return payload
+
+    def create_workflow(self, workflow_data: Dict[str, Any]) -> Dict[str, Any]:
+        """Create a new workflow (read-only fields removed automatically)."""
+        return self._make_request("workflows", method="POST", data=self.build_workflow_payload(workflow_data))
+
+    def update_workflow(self, workflow_id: str, workflow_data: Dict[str, Any]) -> Dict[str, Any]:
+        """Update an existing workflow (read-only fields removed automatically)."""
+        return self._make_request(f"workflows/{workflow_id}", method="PUT", data=self.build_workflow_payload(workflow_data))

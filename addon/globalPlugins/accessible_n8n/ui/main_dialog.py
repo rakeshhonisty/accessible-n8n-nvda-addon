@@ -20,6 +20,11 @@ try:
     from ..template_manager import TemplateManager
     from ..server_manager import LocalServerManager
     from ..speech_helper import speak, play_success_sound, play_error_sound
+    from ..execution_errors import (
+        describe_failure,
+        find_failed_nodes,
+        summarize_execution,
+    )
 
     from .workflow_editor_dialog import WorkflowEditorDialog
     from .node_config_dialog import NodeConfigDialog
@@ -33,6 +38,11 @@ except (ImportError, ValueError):
     from template_manager import TemplateManager
     from server_manager import LocalServerManager
     from speech_helper import speak, play_success_sound, play_error_sound
+    from execution_errors import (
+        describe_failure,
+        find_failed_nodes,
+        summarize_execution,
+    )
 
     from workflow_editor_dialog import WorkflowEditorDialog
     from node_config_dialog import NodeConfigDialog
@@ -66,6 +76,16 @@ class AccessibleN8nMainDialog:
         )
         self.dialog.SetMinSize((820, 600))
         self._init_ui()
+
+    def _on_refresh_shortcut(self, event=None):
+        """F5 refreshes whichever tab is showing."""
+        page = self.notebook.GetCurrentPage()
+        if page is self.tab_executions:
+            self._refresh_executions()
+        elif page is self.tab_workflows:
+            self._refresh_workflows()
+        else:
+            speak("Refresh is available on the Workflows and Executions tabs.")
 
     def _init_ui(self):
         main_sizer = wx.BoxSizer(wx.VERTICAL)
@@ -155,7 +175,7 @@ class AccessibleN8nMainDialog:
         toggle_btn.Bind(wx.EVT_BUTTON, self._on_toggle_active)
         btn_grid.Add(toggle_btn, 0, wx.EXPAND)
 
-        dup_btn = wx.Button(panel, label="&Duplicate")
+        dup_btn = wx.Button(panel, label="Du&plicate")
         dup_btn.Bind(wx.EVT_BUTTON, self._on_duplicate_workflow)
         btn_grid.Add(dup_btn, 0, wx.EXPAND)
 
@@ -163,7 +183,7 @@ class AccessibleN8nMainDialog:
         del_btn.Bind(wx.EVT_BUTTON, self._on_delete_workflow)
         btn_grid.Add(del_btn, 0, wx.EXPAND)
 
-        save_tpl_btn = wx.Button(panel, label="Save as &Template...")
+        save_tpl_btn = wx.Button(panel, label="Save as Template...")
         save_tpl_btn.Bind(wx.EVT_BUTTON, self._on_save_as_template)
         btn_grid.Add(save_tpl_btn, 0, wx.EXPAND)
 
@@ -175,7 +195,7 @@ class AccessibleN8nMainDialog:
         export_btn.Bind(wx.EVT_BUTTON, self._on_export_workflow)
         btn_grid.Add(export_btn, 0, wx.EXPAND)
 
-        run_btn = wx.Button(panel, label="&Trigger / Test...")
+        run_btn = wx.Button(panel, label="Trigger / Test...")
         run_btn.Bind(wx.EVT_BUTTON, self._on_test_workflow)
         btn_grid.Add(run_btn, 0, wx.EXPAND)
 
@@ -286,9 +306,18 @@ class AccessibleN8nMainDialog:
         try:
             full_wf = self.api.get_workflow(wf_meta["id"])
             full_wf["name"] = f"{full_wf.get('name', 'Workflow')} (Copy)"
-            if "id" in full_wf:
-                del full_wf["id"]
-            res = self.api.create_workflow(full_wf)
+            # The n8n GET returns read-only fields (active, versionId, shared,
+            # ...) that the create endpoint rejects with HTTP 400, so the
+            # payload is rebuilt from scratch.
+            payload = {
+                "name": full_wf["name"],
+                "nodes": full_wf.get("nodes", []),
+                "connections": full_wf.get("connections", {}),
+                "settings": full_wf.get("settings", {"executionOrder": "v1"}),
+            }
+            if full_wf.get("tags"):
+                payload["tags"] = full_wf["tags"]
+            res = self.api.create_workflow(payload)
             play_success_sound()
             speak(f"Duplicated workflow as '{full_wf['name']}'.")
             self._refresh_workflows()
@@ -331,9 +360,18 @@ class AccessibleN8nMainDialog:
                         data = json.load(f)
                     if "nodes" not in data:
                         raise ValueError("Invalid workflow JSON. Missing 'nodes' array.")
-                    if "id" in data:
-                        del data["id"]
-                    res = self.api.create_workflow(data)
+                    # An exported workflow carries n8n read-only fields
+                    # (active, id, versionId, shared, ...) that the create
+                    # endpoint rejects with HTTP 400.
+                    payload = {
+                        "name": data.get("name", "Imported Workflow"),
+                        "nodes": data.get("nodes", []),
+                        "connections": data.get("connections", {}),
+                        "settings": data.get("settings", {"executionOrder": "v1"}),
+                    }
+                    if data.get("tags"):
+                        payload["tags"] = data["tags"]
+                    res = self.api.create_workflow(payload)
                     play_success_sound()
                     speak(f"Imported workflow: {res.get('name')}")
                     self._refresh_workflows()
@@ -358,10 +396,66 @@ class AccessibleN8nMainDialog:
             speak(f"Export failed: {str(e)}")
 
     def _on_test_workflow(self, event):
+        """
+        Test a workflow by triggering its webhook.
+
+        n8n's public API has no endpoint to run a workflow on demand
+        (POST /api/v1/workflows/{id}/run -> 405 and the internal /rest route
+        requires a browser session, not an API key). The webhook is the only
+        way to start a workflow from outside, so the add-on fires it and
+        reports the result.
+        """
         wf_meta = self._get_selected_workflow()
         if not wf_meta:
             return
-        speak(f"Testing workflow {wf_meta.get('name')}... Check Executions tab for results.")
+
+        wf_id = wf_meta["id"]
+        try:
+            full_wf = self.api.get_workflow(wf_id)
+        except N8nApiError as e:
+            play_error_sound()
+            speak(f"Could not read the workflow: {str(e)}")
+            return
+
+        webhooks = []
+        for node in full_wf.get("nodes", []):
+            if node.get("type") != "n8n-nodes-base.webhook":
+                continue
+            params = node.get("parameters", {}) or {}
+            path = params.get("path")
+            if not path:
+                continue
+            method = str(params.get("httpMethod", "GET")).upper()
+            webhooks.append((node.get("name", "Webhook"), path, method))
+
+        if not webhooks:
+            speak(
+                "This workflow has no webhook node, so it cannot be triggered "
+                "from outside n8n. Add a Webhook Trigger node, or wait for its "
+                "schedule trigger."
+            )
+            return
+
+        base_url = self.api.base_url.rstrip("/")
+        name, path, method = webhooks[0]
+        url = f"{base_url}/webhook/{path}"
+        if method == "POST":
+            url = f"{base_url}/webhook/{path}"
+
+        speak(f"Triggering webhook '{name}' at {url}")
+        try:
+            import urllib.request
+            req = urllib.request.Request(url, method=method, data=b"" if method == "POST" else None)
+            with urllib.request.urlopen(req, timeout=self.api.timeout) as resp:
+                body = resp.read().decode("utf-8", "replace")[:200]
+                play_success_sound()
+                speak(f"Webhook triggered. n8n answered: {body}")
+        except Exception as e:
+            play_error_sound()
+            speak(f"Could not trigger the webhook: {str(e)}")
+            return
+
+        speak("The execution result appears in the Executions Log tab.")
 
     # ----------------------------------------------------
     # TAB 2: TEMPLATES HUB
@@ -443,6 +537,10 @@ class AccessibleN8nMainDialog:
         view_btn.Bind(wx.EVT_BUTTON, self._on_view_execution)
         btn_sizer.Add(view_btn, 0, wx.RIGHT, 8)
 
+        why_btn = wx.Button(panel, label="&Why did it fail?")
+        why_btn.Bind(wx.EVT_BUTTON, self._on_speak_execution_error)
+        btn_sizer.Add(why_btn, 0, wx.RIGHT, 8)
+
         del_btn = wx.Button(panel, label="&Delete Execution Record")
         del_btn.Bind(wx.EVT_BUTTON, self._on_delete_execution)
         btn_sizer.Add(del_btn, 0)
@@ -455,19 +553,30 @@ class AccessibleN8nMainDialog:
         status_sel = self.exec_filter_choice.GetStringSelection()
         status_filter = None if status_sel == "All" else status_sel
         try:
+            # includeData lets the list carry the failure reason, so a failed
+            # run says why it failed without opening it first.
             res = self.api.get_executions(status=status_filter)
             self.executions_data = res.get("data", [])
             self.exec_list.Clear()
+            errors = 0
             for ex in self.executions_data:
-                st = "SUCCESS" if ex.get("finished") and not ex.get("stoppedAt") is None else (ex.get("status") or "UNKNOWN").upper()
+                # n8n reports the outcome in the "status" field ("success",
+                # "error", "waiting", "running", "canceled"). The old logic
+                # mixed "finished" with "stoppedAt", which is also set on
+                # successful runs, so the status field is read directly.
+                st = (ex.get("status") or "UNKNOWN").upper()
                 wf_id = ex.get("workflowId", "N/A")
                 started = ex.get("startedAt", "N/A")
                 label = f"#{ex.get('id')} [{st}] - Started: {started} - Workflow: {wf_id}"
                 self.exec_list.Append(label, clientData=ex)
+                if st == "ERROR":
+                    errors += 1
 
             if self.exec_list.GetCount() > 0:
                 self.exec_list.SetSelection(0)
             speak(f"Loaded {len(self.executions_data)} execution record(s).")
+            if errors:
+                speak(f"{errors} of them failed. Select one and press V to hear the reason.")
         except Exception as e:
             speak(f"Error fetching executions: {str(e)}")
 
@@ -484,6 +593,31 @@ class AccessibleN8nMainDialog:
         except Exception as e:
             play_error_sound()
             speak(f"Failed to load execution details: {str(e)}")
+
+    def _on_speak_execution_error(self, event):
+        """
+        Read out why a failed execution failed, without opening the window.
+
+        This is the shortcut for someone who does not want to walk through
+        the dialog just to learn that "the Telegram token is invalid".
+        """
+        sel = self.exec_list.GetSelection()
+        if sel == wx.NOT_FOUND:
+            speak("Please select an execution from the list.")
+            return
+        ex_meta = self.exec_list.GetClientData(sel)
+        try:
+            full_ex = self.api.get_execution(ex_meta["id"], include_data=True)
+            failed = find_failed_nodes(full_ex)
+            if failed:
+                speak(describe_failure(full_ex))
+                for entry in failed:
+                    speak(f"Node {entry['node']}: {entry['message']}")
+            else:
+                summary = summarize_execution(full_ex)
+                speak(summary.get("headline", "No failure found in this execution."))
+        except Exception as e:
+            speak(f"Could not read the execution: {str(e)}")
 
     def _on_delete_execution(self, event):
         sel = self.exec_list.GetSelection()
@@ -514,7 +648,7 @@ class AccessibleN8nMainDialog:
 
         btn_grid = wx.GridSizer(rows=2, cols=3, vgap=6, hgap=6)
 
-        cfg_btn = wx.Button(panel, label="&Configure / Edit Key...")
+        cfg_btn = wx.Button(panel, label="Configure / Edit &Key...")
         cfg_btn.Bind(wx.EVT_BUTTON, self._on_configure_service)
         btn_grid.Add(cfg_btn, 0, wx.EXPAND)
 
@@ -522,7 +656,7 @@ class AccessibleN8nMainDialog:
         test_btn.Bind(wx.EVT_BUTTON, self._on_test_n8n_connection)
         btn_grid.Add(test_btn, 0, wx.EXPAND)
 
-        clear_btn = wx.Button(panel, label="&Clear Stored Key")
+        clear_btn = wx.Button(panel, label="Clear &Stored Key")
         clear_btn.Bind(wx.EVT_BUTTON, self._on_clear_service_key)
         btn_grid.Add(clear_btn, 0, wx.EXPAND)
 
@@ -620,7 +754,7 @@ class AccessibleN8nMainDialog:
         self.stop_srv_btn.Bind(wx.EVT_BUTTON, self._on_stop_server)
         ctrl_sizer.Add(self.stop_srv_btn, 0, wx.RIGHT, 8)
 
-        ref_srv_btn = wx.Button(panel, label="&Check Status")
+        ref_srv_btn = wx.Button(panel, label="Ch&eck Status")
         ref_srv_btn.Bind(wx.EVT_BUTTON, lambda e: self._refresh_server_status())
         ctrl_sizer.Add(ref_srv_btn, 0)
 
@@ -629,13 +763,15 @@ class AccessibleN8nMainDialog:
         log_box = wx.StaticBox(panel, label="Local n8n Process Logs")
         log_sizer = wx.StaticBoxSizer(log_box, wx.VERTICAL)
 
+        # The controls of a StaticBox must be children of the box, not of
+        # the panel: wx refuses a window that belongs to two sizers.
         self.server_log_ctrl = wx.TextCtrl(
-            panel,
-            style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_PROCESS_TAB
+            log_box,
+            style=wx.TE_MULTILINE | wx.TE_READONLY
         )
         log_sizer.Add(self.server_log_ctrl, 1, wx.EXPAND | wx.BOTTOM, 6)
 
-        copy_log_btn = wx.Button(panel, label="&Copy Server Logs to Clipboard")
+        copy_log_btn = wx.Button(log_box, label="&Copy Server Logs to Clipboard")
         copy_log_btn.Bind(wx.EVT_BUTTON, self._on_copy_server_logs)
         log_sizer.Add(copy_log_btn, 0)
 

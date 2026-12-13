@@ -18,7 +18,7 @@ By utilizing n8n's public REST API and local process management, this add-on rep
 - **Linearized Node Graph & Accessible Wiring**: Add, configure, wire, and inspect connections between nodes without drag-and-drop.
 - **Workflow Template Hub & Creator**: Includes pre-built automation templates across scheduled syncs, webhooks, AI agent pipelines, DevOps error alerting, and ETL batch processors. Easily save your own custom templates.
 - **Multi-Service API Hub**: Manage credentials for n8n API, OpenAI, Anthropic Claude, Google Gemini, Telegram, Discord, Slack, GitHub, and custom Bearer tokens.
-- **Execution & Output Log Inspector**: Inspect node-by-node JSON payloads, execution status, and error stack traces with quick copy-to-clipboard functionality.
+- **Execution & Output Log Inspector**: Inspect node-by-node JSON payloads, execution status, and error stack traces with quick copy-to-clipboard functionality. A failed run tells you *why* it failed in plain words, announced by the screen reader.
 - **Integrated Local Server Controller**: Launch, check, and stop the local `n8n` process directly from NVDA.
 
 ---
